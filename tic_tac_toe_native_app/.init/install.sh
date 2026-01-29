@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 WORKSPACE="/home/kavia/workspace/code-generation/tic-tac-toe-classic-231898-231907/tic_tac_toe_native_app"
-WORKSPACE=$(realpath -m "${WORKSPACE}")
-mkdir -p "${WORKSPACE}/logs"
-# ensure python3 present (preinstalled per image) and write /etc/profile.d to persist workspace
-sudo bash -c "cat >/etc/profile.d/tic_tac_toe.sh <<'EOF'
-export TIC_TAC_TOE_WORKSPACE='${WORKSPACE}'
-export TIC_TAC_TOE_ENTRY='app_cli.py'
-EOF
-" >"${WORKSPACE}/logs/install_profile.log" 2>&1 || true
-# check tkinter availability, install python3-tk only if import fails
-if ! python3 - <<'PY' 2>/dev/null
+# Ensure python3-tk present and create /etc/profile.d entry idempotently
+if ! dpkg -s python3-tk >/dev/null 2>&1; then
+  sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-tk || (echo "WARN: python3-tk install failed" >&2)
+fi
+PROFILE=/etc/profile.d/tictactoe_env.sh
+if ! grep -q '^\s*export DISPLAY=' /etc/profile.d/*.sh 2>/dev/null || ! grep -q '^\s*export DISPLAY=' "$PROFILE" 2>/dev/null; then
+  sudo tee "$PROFILE" >/dev/null <<'SH' || true
+# default DISPLAY for tictactoe tests when none is set
+if [ -z "${DISPLAY:-}" ]; then
+  export DISPLAY=:99
+fi
+SH
+fi
+# Ensure pytest available via pip (install only if import fails)
+python3 - <<'PY'
+import sys
 try:
-    import tkinter
-    print('TK-OK')
+    import pytest
 except Exception:
-    raise
+    sys.exit(2)
+sys.exit(0)
 PY
-; then
-  sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq python3-tk >"${WORKSPACE}/logs/apt_install.log" 2>&1 || true
+if [ $? -eq 2 ]; then
+  python3 -m pip install --quiet pytest || (echo "ERROR: pip pytest install failed" >&2; exit 1)
 fi
